@@ -56,7 +56,7 @@ export default function App() {
   const [initialState] = useState(() => {
     const id = Date.now();
     return {
-      katas: [{ id, name: 'クルルンファ', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }],
+      katas: [{ id, name: '', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }],
       memoIds: [id]
     };
   });
@@ -220,7 +220,7 @@ export default function App() {
         } else {
           const newId = Date.now();
           setFatigue(3); setSleep(4);
-          setPracticedKatas([{ id: newId, name: safeKataList[0] || 'クルルンファ', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }]);
+          setPracticedKatas([{ id: newId, name: '', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }]);
           setOpenMemoIds([newId]); setActiveThemes([]); setGoodFeelingLog('');
           setVideoFiles([]); setSelfAnalysis(''); setNextAction('');
         }
@@ -328,7 +328,7 @@ export default function App() {
 
   const handleAddPracticedKata = () => {
     const newId = Date.now();
-    setPracticedKatas(prev => [...(Array.isArray(prev) ? prev : []), { id: newId, name: safeKataList[0] || 'クルルンファ', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }]);
+    setPracticedKatas(prev => [...(Array.isArray(prev) ? prev : []), { id: newId, name: '', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }]);
     setOpenMemoIds(prev => [...(Array.isArray(prev) ? prev : []), newId]);
   };
 
@@ -339,14 +339,17 @@ export default function App() {
     }
   };
 
-  // 保存処理 (画面遷移なし)
+  // 保存処理 (画面遷移なし・未選択の形は除外)
   const handleSaveToFirestore = async (isSubmit) => {
     if (!currentUser || isSaving) return;
     setIsSaving(true);
     try {
+      const validKatas = safePracticedKatas.filter(
+        pk => pk && typeof pk.name === 'string' && pk.name.trim() !== ''
+      );
       const logData = {
         date: targetDate || getTodayString(), userId: currentUser.uid, userEmail: currentUser.email,
-        userName: currentUser.displayName || '選手', fatigue, sleep, practicedKatas: safePracticedKatas,
+        userName: currentUser.displayName || '選手', fatigue, sleep, practicedKatas: validKatas,
         activeThemes: safeActiveThemes, goodFeelingLog, videoFileNames: safeVideoFiles, selfAnalysis,
         nextAction, submissionTarget: isSubmit ? submissionTarget : null,
         isSubmitted: isSubmit, updatedAt: serverTimestamp(),
@@ -549,6 +552,7 @@ export default function App() {
                 {addingKataForId !== pk.id ? (
                   <div className="flex items-center gap-2 mb-3">
                     <select value={pk.name || ''} onChange={(e) => handlePracticedKataChange(pk.id, 'name', e.target.value)} className="flex-1 border-2 border-gray-200 p-2.5 rounded-xl text-sm bg-gray-50 font-bold text-gray-900 focus:outline-none focus:border-blue-400">
+                      <option value="">-- 形を選択してください --</option>
                       {safeKataList.map(kata => <option key={kata} value={kata}>{kata}</option>)}
                       <option disabled>──────────</option>
                       <option value="add_new">＋ リストにない形を追加...</option>
