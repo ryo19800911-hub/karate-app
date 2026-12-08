@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { db, auth, googleProvider } from './firebase';
 import { 
   signInWithPopup, 
@@ -71,6 +71,7 @@ export default function App() {
   const [openMemoIds, setOpenMemoIds] = useState(initialState.memoIds);
   const [addingKataForId, setAddingKataForId] = useState(null);
   const [newKataName, setNewKataName] = useState('');
+  const newKataCardRef = useRef(null);
   
   // ナレッジ用ステート
   const [selectedGuideKata, setSelectedGuideKata] = useState('クルルンファ');
@@ -330,6 +331,9 @@ export default function App() {
     const newId = Date.now();
     setPracticedKatas(prev => [...(Array.isArray(prev) ? prev : []), { id: newId, name: '', partFront: 0, partMid: 0, partBack: 0, full: 0, memo: '' }]);
     setOpenMemoIds(prev => [...(Array.isArray(prev) ? prev : []), newId]);
+    setTimeout(() => {
+      newKataCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
   };
 
   const handleRemovePracticedKata = (id) => {
@@ -339,9 +343,22 @@ export default function App() {
     }
   };
 
-  // 保存処理 (画面遷移なし・未選択の形は除外)
+  // 保存処理 (画面遷移なし・未選択の形は除外／回数入力済みの場合は警告)
   const handleSaveToFirestore = async (isSubmit) => {
     if (!currentUser || isSaving) return;
+
+    const hasUnnamedWithCount = safePracticedKatas.some(pk => {
+      if (!pk) return false;
+      const isUnnamed = !pk.name || pk.name.trim() === '';
+      const totalCount = (Number(pk.partFront) || 0) + (Number(pk.partMid) || 0) + (Number(pk.partBack) || 0) + (Number(pk.full) || 0);
+      return isUnnamed && totalCount > 0;
+    });
+
+    if (hasUnnamedWithCount) {
+      alert('⚠️ 回数が入力されている枠の「形名」を選択してください。');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const validKatas = safePracticedKatas.filter(
@@ -541,19 +558,46 @@ export default function App() {
 
         <div className="space-y-4">
           <h3 className="font-black text-blue-950 flex items-center gap-2 border-b-2 border-blue-100 pb-2"><span className="text-lg">🥋</span> 稽古した形</h3>
-          {safePracticedKatas.map((pk) => {
+          {safePracticedKatas.map((pk, idx) => {
             if (!pk) return null;
             const isMemoOpen = safeOpenMemoIds.includes(pk.id);
             const hasMemo = typeof pk.memo === 'string' && pk.memo.trim() !== '';
             const totalPart = (Number(pk.partFront)||0) + (Number(pk.partMid)||0) + (Number(pk.partBack)||0);
+            const isUnselected = !pk.name || pk.name.trim() === '';
+            const selectedInOtherCards = safePracticedKatas
+              .filter(other => other && other.id !== pk.id && other.name)
+              .map(other => other.name);
 
             return (
-              <div key={pk.id} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm relative">
+              <div
+                key={pk.id}
+                ref={idx === safePracticedKatas.length - 1 ? newKataCardRef : null}
+                className={`p-4 rounded-2xl shadow-sm relative transition-colors ${
+                  isUnselected
+                    ? 'bg-blue-50/40 border-2 border-dashed border-blue-300'
+                    : 'bg-white border border-gray-200'
+                }`}
+              >
                 {addingKataForId !== pk.id ? (
                   <div className="flex items-center gap-2 mb-3">
-                    <select value={pk.name || ''} onChange={(e) => handlePracticedKataChange(pk.id, 'name', e.target.value)} className="flex-1 border-2 border-gray-200 p-2.5 rounded-xl text-sm bg-gray-50 font-bold text-gray-900 focus:outline-none focus:border-blue-400">
-                      <option value="">-- 形を選択してください --</option>
-                      {safeKataList.map(kata => <option key={kata} value={kata}>{kata}</option>)}
+                    <select
+                      value={pk.name || ''}
+                      onChange={(e) => handlePracticedKataChange(pk.id, 'name', e.target.value)}
+                      className={`flex-1 border-2 p-2.5 rounded-xl text-sm font-bold focus:outline-none focus:border-blue-400 ${
+                        isUnselected
+                          ? 'border-blue-300 bg-white text-gray-400'
+                          : 'border-gray-200 bg-gray-50 text-gray-900'
+                      }`}
+                    >
+                      <option value="">形名を選択してください</option>
+                      {safeKataList.map(kata => {
+                        const isAlreadySelected = selectedInOtherCards.includes(kata);
+                        return (
+                          <option key={kata} value={kata} disabled={isAlreadySelected}>
+                            {isAlreadySelected ? `${kata}（選択済）` : kata}
+                          </option>
+                        );
+                      })}
                       <option disabled>──────────</option>
                       <option value="add_new">＋ リストにない形を追加...</option>
                     </select>
