@@ -11,6 +11,7 @@ import {
   doc, 
   getDoc, 
   setDoc, 
+  deleteDoc,
   serverTimestamp, 
   collection, 
   query, 
@@ -38,6 +39,99 @@ const defaultKataGuides = {
   'シソーチン': '・四股立ちでの粘り強いタメ\n・挟み受けと足裏の接地感',
   'ゲキサイ': '・基本立ち方の正確さ\n・突き・蹴りの引き手の位置と初速'
 };
+
+// === 動画自己採点シート（10点満点）定義 ===
+const SCORE_CATEGORIES = [
+  {
+    id: 'A',
+    title: '【A】股関節のタメと空間の大きさ',
+    maxTotal: 4.0,
+    items: [
+      {
+        key: 'groinFold',
+        label: '1. 鼠径部の折れ込み',
+        max: 1.5,
+        options: [1.5, 1.0, 0.5, 0.0],
+        perfectDesc: '帯の下で股関節が深く畳まれ、骨盤がソケットの奥へ引き込まれている。',
+        deductDesc: '膝だけの屈伸になっている / 股関節の角度が浅い。'
+      },
+      {
+        key: 'footTripod',
+        label: '2. 足裏トライポッドと張り',
+        max: 1.0,
+        options: [1.0, 0.5, 0.0],
+        perfectDesc: '後ろ脚の膝が流れず、足裏3点で床を噛み、下半身に明確な張りがある。',
+        deductDesc: '踵が浮く / 膝が内側へ折れる / 重心が母指球に偏る。'
+      },
+      {
+        key: 'upperBodyDepth',
+        label: '3. 上半身の統合と奥行き',
+        max: 1.5,
+        options: [1.5, 1.0, 0.5, 0.0],
+        perfectDesc: '360度腹圧で上体が股関節に乗り、首が長く、引き手の肘が背中側へ深く収まっている。',
+        deductDesc: '猫背になる / 肩がすくむ / 腕先だけで引いて体幹の厚みがない。'
+      }
+    ]
+  },
+  {
+    id: 'B',
+    title: '【B】間・緩急とパワー表現',
+    maxTotal: 4.0,
+    items: [
+      {
+        key: 'tameSilence',
+        label: '4. タメの「静寂（間）」',
+        max: 1.5,
+        options: [1.5, 1.0, 0.5, 0.0],
+        perfectDesc: '股関節を入れ切った終盤に0.2〜0.3秒の溜めがあり、そこから一気に加速している。',
+        deductDesc: '最初から最後まで同じスピードの「等速運動」になっている。'
+      },
+      {
+        key: 'kimeStillness',
+        label: '5. 極めの「完全静止」',
+        max: 1.5,
+        options: [1.5, 1.0, 0.5, 0.0],
+        perfectDesc: 'スイングのトップのように質量が一点でロックされ、映像がピタッと止まっている。',
+        deductDesc: '極め直後に拳や肩がミリ単位でブレる / 反動で少し戻る。'
+      },
+      {
+        key: 'zanshinUnweighting',
+        label: '6. 残心からの「抜重」',
+        max: 1.0,
+        options: [1.0, 0.5, 0.0],
+        perfectDesc: '残心（70%）から一瞬で脱力（0%）して重心が落ち、次の初動が鋭い。',
+        deductDesc: '動く前に肩に力が入る / 頭が一度上下に揺れる予備動作がある。'
+      }
+    ]
+  },
+  {
+    id: 'C',
+    title: '【C】軌道と軸の安定',
+    maxTotal: 2.0,
+    items: [
+      {
+        key: 'centerOfGravityAxis',
+        label: '7. 重心軌道と軸の維持',
+        max: 2.0,
+        options: [2.0, 1.5, 1.0, 0.5, 0.0],
+        perfectDesc: '立ち方の移行で帯の高さが浮かず（水平〜沈み込み）、大きな円運動でも軸がブレない。',
+        deductDesc: '三戦→四股などで一度腰が浮く / 肘を広げた際に軸が左右に流れる。'
+      }
+    ]
+  }
+];
+
+const INITIAL_SCORES = {
+  groinFold: 1.5,
+  footTripod: 1.0,
+  upperBodyDepth: 1.5,
+  tameSilence: 1.5,
+  kimeStillness: 1.5,
+  zanshinUnweighting: 1.0,
+  centerOfGravityAxis: 2.0
+};
+
+const ANGLE_OPTIONS = ['正面', '斜め45度', '側面'];
 
 export default function App() {
   const {
@@ -92,11 +186,25 @@ export default function App() {
   const [videoFiles, setVideoFiles] = useState([]);
   const [selfAnalysis, setSelfAnalysis] = useState('');
   const [nextAction, setNextAction] = useState('');
-  const [submissionTarget, setSubmissionTarget] = useState('道場・先生へ提出');
   const [isSaving, setIsSaving] = useState(false);
+
+  // 動画自己採点用ステート
+  const [editingReviewId, setEditingReviewId] = useState(null);
+  const [reviewDate, setReviewDate] = useState(() => getTodayString());
+  const [reviewKata, setReviewKata] = useState('シソーチン');
+  const [reviewAngles, setReviewAngles] = useState(['斜め45度']);
+  const [reviewVideoUrl, setReviewVideoUrl] = useState('');
+  const [reviewScores, setReviewScores] = useState({ ...INITIAL_SCORES });
+  const [reviewBestMovement, setReviewBestMovement] = useState('');
+  const [reviewNextFocus, setReviewNextFocus] = useState('');
+  const [openCriteriaKey, setOpenCriteriaKey] = useState(null);
+  const [isSavingReview, setIsSavingReview] = useState(false);
+  const [allVideoReviews, setAllVideoReviews] = useState([]);
 
   // 履歴用ステート
   const [historyView, setHistoryView] = useState('list');
+  const [reviewFilterKata, setReviewFilterKata] = useState('ALL');
+  const [expandedReviewId, setExpandedReviewId] = useState(null);
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
   const [periodType, setPeriodType] = useState('week');
@@ -114,6 +222,7 @@ export default function App() {
   const safeActiveThemes = Array.isArray(activeThemes) ? activeThemes : [];
   const safeVideoFiles = Array.isArray(videoFiles) ? videoFiles : [];
   const safeAllPastLogs = Array.isArray(allPastLogs) ? allPastLogs : [];
+  const safeAllVideoReviews = Array.isArray(allVideoReviews) ? allVideoReviews : [];
   const safeKataList = Array.isArray(kataList) && kataList.length > 0 ? kataList : ['クルルンファ'];
 
   // === 認証の監視 ===
@@ -164,8 +273,24 @@ export default function App() {
     }
   };
 
+  const fetchVideoReviews = async () => {
+    if (!currentUser) return;
+    try {
+      const q = query(collection(db, "users", currentUser.uid, "video_reviews"), orderBy("date", "desc"));
+      const snap = await getDocs(q);
+      const reviews = [];
+      snap.forEach((d) => reviews.push({ id: d.id, ...d.data() }));
+      setAllVideoReviews(reviews);
+    } catch (error) {
+      console.error("動画採点取得失敗:", error);
+    }
+  };
+
   useEffect(() => {
-    if (currentUser) fetchLogs();
+    if (currentUser) {
+      fetchLogs();
+      fetchVideoReviews();
+    }
   }, [currentUser]);
 
   // マスターの読み込み（初回のみ）
@@ -217,7 +342,6 @@ export default function App() {
           if (data.videoFileNames && Array.isArray(data.videoFileNames)) setVideoFiles(data.videoFileNames);
           if (data.selfAnalysis !== undefined) setSelfAnalysis(data.selfAnalysis);
           if (data.nextAction !== undefined) setNextAction(data.nextAction);
-          if (data.submissionTarget) setSubmissionTarget(data.submissionTarget);
         } else {
           const newId = Date.now();
           setFatigue(3); setSleep(4);
@@ -344,7 +468,7 @@ export default function App() {
   };
 
   // 保存処理 (画面遷移なし・未選択の形は除外／回数入力済みの場合は警告)
-  const handleSaveToFirestore = async (isSubmit) => {
+  const handleSaveToFirestore = async () => {
     if (!currentUser || isSaving) return;
 
     const hasUnnamedWithCount = safePracticedKatas.some(pk => {
@@ -368,17 +492,95 @@ export default function App() {
         date: targetDate || getTodayString(), userId: currentUser.uid, userEmail: currentUser.email,
         userName: currentUser.displayName || '選手', fatigue, sleep, practicedKatas: validKatas,
         activeThemes: safeActiveThemes, goodFeelingLog, videoFileNames: safeVideoFiles, selfAnalysis,
-        nextAction, submissionTarget: isSubmit ? submissionTarget : null,
-        isSubmitted: isSubmit, updatedAt: serverTimestamp(),
+        nextAction, updatedAt: serverTimestamp(),
       };
       const docRef = doc(db, "users", currentUser.uid, "training_logs", targetDate || getTodayString());
       await setDoc(docRef, logData, { merge: true });
       await fetchLogs();
-      alert(isSubmit ? `☁️ 添削依頼を完了しました！` : `☁️ 稽古ログを記録しました！`);
+      alert(`☁️ 稽古ログを記録しました！`);
     } catch (error) {
       alert("保存に失敗しました: " + error.message);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // === 動画自己採点シート 操作ハンドラ ===
+  const calcTotalReviewScore = (scoresObj) => {
+    const sum = Object.values(scoresObj || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
+    return Math.round(sum * 10) / 10;
+  };
+
+  const resetReviewForm = () => {
+    setEditingReviewId(null);
+    setReviewDate(getTodayString());
+    setReviewKata(safeKataList[0] || 'シソーチン');
+    setReviewAngles(['斜め45度']);
+    setReviewVideoUrl('');
+    setReviewScores({ ...INITIAL_SCORES });
+    setReviewBestMovement('');
+    setReviewNextFocus('');
+  };
+
+  const handleToggleReviewAngle = (angle) => {
+    setReviewAngles(prev =>
+      prev.includes(angle) ? (prev.length > 1 ? prev.filter(a => a !== angle) : prev) : [...prev, angle]
+    );
+  };
+
+  const handleSaveVideoReview = async () => {
+    if (!currentUser || isSavingReview) return;
+    if (!reviewKata || reviewKata.trim() === '') {
+      alert('⚠️ 対象の形を選択してください。');
+      return;
+    }
+    setIsSavingReview(true);
+    try {
+      const reviewId = editingReviewId || `rev_${Date.now()}`;
+      const totalScore = calcTotalReviewScore(reviewScores);
+      const payload = {
+        id: reviewId,
+        date: reviewDate || getTodayString(),
+        kataName: reviewKata,
+        angles: reviewAngles,
+        videoUrl: (reviewVideoUrl || '').trim(),
+        scores: { ...reviewScores },
+        totalScore,
+        bestMovement: reviewBestMovement || '',
+        nextFocusPoint: reviewNextFocus || '',
+        updatedAt: serverTimestamp()
+      };
+      const docRef = doc(db, "users", currentUser.uid, "video_reviews", reviewId);
+      await setDoc(docRef, payload, { merge: true });
+      await fetchVideoReviews();
+      alert(`🎬 「${reviewKata}」の動画採点（${totalScore.toFixed(1)}点）を保存しました！`);
+      resetReviewForm();
+    } catch (err) {
+      alert("動画採点の保存に失敗しました: " + err.message);
+    } finally {
+      setIsSavingReview(false);
+    }
+  };
+
+  const handleEditVideoReview = (rev) => {
+    setEditingReviewId(rev.id);
+    setReviewDate(rev.date || getTodayString());
+    setReviewKata(rev.kataName || 'シソーチン');
+    setReviewAngles(Array.isArray(rev.angles) && rev.angles.length > 0 ? rev.angles : ['斜め45度']);
+    setReviewVideoUrl(rev.videoUrl || '');
+    setReviewScores({ ...INITIAL_SCORES, ...(rev.scores || {}) });
+    setReviewBestMovement(rev.bestMovement || '');
+    setReviewNextFocus(rev.nextFocusPoint || '');
+    setActiveBottomTab('scoring');
+  };
+
+  const handleDeleteVideoReview = async (revId) => {
+    if (!currentUser || !window.confirm('この動画採点記録を削除しますか？')) return;
+    try {
+      await deleteDoc(doc(db, "users", currentUser.uid, "video_reviews", revId));
+      await fetchVideoReviews();
+    } catch (err) {
+      alert("削除に失敗しました: " + err.message);
     }
   };
 
@@ -441,16 +643,20 @@ export default function App() {
           const day = i + 1;
           const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
           const logForDate = safeAllPastLogs.find(log => log && log.date === dateStr);
+          const reviewForDate = safeAllVideoReviews.find(rev => rev && rev.date === dateStr);
           const isToday = dateStr === getTodayString();
           return (
             <button
               key={day} type="button" onClick={() => onDateClick(dateStr)}
               className={`aspect-square flex flex-col items-center justify-start pt-1 rounded-lg border transition-all ${
-                logForDate ? 'bg-blue-50 border-blue-200 text-blue-900 shadow-sm font-bold' : 'bg-transparent border-transparent text-gray-600'
+                logForDate ? 'bg-blue-50 border-blue-200 text-blue-900 shadow-sm font-bold' : reviewForDate ? 'bg-purple-50 border-purple-200 text-purple-900 font-bold' : 'bg-transparent border-transparent text-gray-600'
               } ${isToday ? 'ring-2 ring-blue-500' : ''}`}
             >
               <span className="text-xs">{day}</span>
-              <div className="h-1.5 flex items-center mt-0.5">{logForDate && <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>}</div>
+              <div className="h-1.5 flex items-center gap-0.5 mt-0.5">
+                {logForDate && <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>}
+                {reviewForDate && <span className="w-1.5 h-1.5 rounded-full bg-purple-600"></span>}
+              </div>
             </button>
           );
         })}
@@ -741,21 +947,203 @@ export default function App() {
             <label className="block text-sm font-bold text-gray-800 mb-2 text-red-600">🔥 次回への修正点（課題）</label>
             <textarea value={nextAction || ''} onChange={e => setNextAction(e.target.value)} className="w-full border-2 border-red-200 p-3 rounded-xl text-sm leading-relaxed bg-red-50 resize-none focus:bg-white focus:border-red-400" placeholder="次回はここを直す..." rows={4} />
           </div>
-          
-          <div className="pt-4 border-t border-gray-100">
-            <label className="block text-sm font-bold text-gray-800 mb-2">📤 提出先（添削依頼）</label>
-            <select value={submissionTarget || ''} onChange={e => setSubmissionTarget(e.target.value)} className="w-full border-2 border-gray-200 p-3 rounded-xl text-sm bg-gray-50 font-bold text-gray-900 focus:outline-none focus:border-blue-400 mb-3">
-              <option value="道場・先生へ提出">道場・先生へ提出</option>
-              <option value="福井県強化チームへ提出">福井県強化チームへ提出</option>
-            </select>
-            <button type="button" disabled={isSaving} onClick={() => handleSaveToFirestore(true)} className="w-full bg-orange-500 hover:bg-orange-400 text-white font-black py-3.5 rounded-xl text-sm shadow-md active:scale-95 transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
-              <span className="text-lg">📨</span> {submissionTarget} に送信する
-            </button>
-          </div>
         </div>
       </div>
     </div>
   );
+
+  // === 🎬 動画自己採点シート（10点満点） ===
+  const renderScoring = () => {
+    const currentTotal = calcTotalReviewScore(reviewScores);
+    const catATotal = (reviewScores.groinFold || 0) + (reviewScores.footTripod || 0) + (reviewScores.upperBodyDepth || 0);
+    const catBTotal = (reviewScores.tameSilence || 0) + (reviewScores.kimeStillness || 0) + (reviewScores.zanshinUnweighting || 0);
+    const catCTotal = (reviewScores.centerOfGravityAxis || 0);
+
+    return (
+      <div className="pb-32 p-4 space-y-5">
+        {/* 合計スコアヘッダー */}
+        <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-lg border border-slate-700">
+          <div className="flex justify-between items-center mb-2">
+            <div>
+              <span className="text-[10px] font-bold text-purple-300 bg-purple-950 px-2 py-0.5 rounded-full border border-purple-700">
+                {editingReviewId ? '✏️ 採点記録を編集中' : '🎬 10点満点 動画自己採点'}
+              </span>
+              <h2 className="text-base font-black mt-1">演武動画 減点チェックシート</h2>
+            </div>
+            <div className="text-right">
+              <span className="text-3xl font-black text-amber-400">{currentTotal.toFixed(1)}</span>
+              <span className="text-xs text-slate-400 font-bold"> / 10.0</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center text-[11px]">
+            <div className="bg-slate-800/80 rounded-lg py-1.5">
+              <span className="text-slate-400 block text-[9px]">A: タメ・空間</span>
+              <span className="font-black text-white">{catATotal.toFixed(1)}</span><span className="text-slate-500">/4.0</span>
+            </div>
+            <div className="bg-slate-800/80 rounded-lg py-1.5">
+              <span className="text-slate-400 block text-[9px]">B: 間・パワー</span>
+              <span className="font-black text-white">{catBTotal.toFixed(1)}</span><span className="text-slate-500">/4.0</span>
+            </div>
+            <div className="bg-slate-800/80 rounded-lg py-1.5">
+              <span className="text-slate-400 block text-[9px]">C: 軌道・軸</span>
+              <span className="font-black text-white">{catCTotal.toFixed(1)}</span><span className="text-slate-500">/2.0</span>
+            </div>
+          </div>
+          {editingReviewId && (
+            <button type="button" onClick={resetReviewForm} className="mt-3 w-full text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 py-1.5 rounded-lg font-bold">
+              新規採点モードに戻る
+            </button>
+          )}
+        </div>
+
+        {/* 基本情報（日付・形名・アングル・URL） */}
+        <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-600 mb-1">📅 撮影・採点日</label>
+              <input
+                type="date"
+                value={reviewDate}
+                onChange={e => setReviewDate(e.target.value)}
+                className="w-full text-xs font-bold bg-gray-50 border border-gray-300 rounded-xl px-2.5 py-2.5 text-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-600 mb-1">🥋 対象の形</label>
+              <select
+                value={reviewKata}
+                onChange={e => setReviewKata(e.target.value)}
+                className="w-full text-xs font-black bg-purple-50 border border-purple-200 rounded-xl px-2.5 py-2.5 text-purple-950"
+              >
+                {safeKataList.map(k => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1.5">📐 撮影アングル（複数選択可）</label>
+            <div className="flex gap-2">
+              {ANGLE_OPTIONS.map(angle => {
+                const selected = reviewAngles.includes(angle);
+                return (
+                  <button
+                    key={angle}
+                    type="button"
+                    onClick={() => handleToggleReviewAngle(angle)}
+                    className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${
+                      selected
+                        ? 'bg-purple-900 text-white border-purple-950 shadow-sm'
+                        : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    {selected ? '✓ ' : ''}{angle}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">🔗 動画URL（任意・YouTube限定公開/Drive等）</label>
+            <input
+              type="url"
+              value={reviewVideoUrl}
+              onChange={e => setReviewVideoUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full text-xs bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-gray-800 focus:bg-white focus:border-purple-400 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* 7項目の減点方式採点カード */}
+        {SCORE_CATEGORIES.map(cat => (
+          <div key={cat.id} className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+            <div className="flex justify-between items-center border-b border-gray-100 pb-2">
+              <h3 className="font-black text-sm text-blue-950">{cat.title}</h3>
+              <span className="text-xs font-bold text-purple-800 bg-purple-50 px-2.5 py-0.5 rounded-full">
+                満点 {cat.maxTotal.toFixed(1)}点
+              </span>
+            </div>
+
+            {cat.items.map(item => {
+              const val = reviewScores[item.key] !== undefined ? reviewScores[item.key] : item.max;
+              const isCriteriaOpen = openCriteriaKey === item.key;
+              const isDeducted = val < item.max;
+
+              return (
+                <div key={item.key} className={`p-3 rounded-xl border transition-colors ${isDeducted ? 'bg-amber-50/40 border-amber-200' : 'bg-gray-50/70 border-gray-100'}`}>
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-xs font-black text-gray-800">{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenCriteriaKey(isCriteriaOpen ? null : item.key)}
+                      className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200"
+                    >
+                      {isCriteriaOpen ? '基準を閉じる' : '？採点基準'}
+                    </button>
+                  </div>
+
+                  {isCriteriaOpen && (
+                    <div className="mb-2.5 p-2.5 bg-white rounded-lg border border-gray-200 text-[11px] space-y-1 leading-relaxed">
+                      <p className="text-emerald-800"><span className="font-black">◎ 満点:</span> {item.perfectDesc}</p>
+                      <p className="text-red-700"><span className="font-black">△ 減点:</span> {item.deductDesc}</p>
+                    </div>
+                  )}
+
+                  <div className="flex gap-1.5">
+                    {item.options.map(opt => {
+                      const active = Number(val) === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setReviewScores(prev => ({ ...prev, [item.key]: opt }))}
+                          className={`flex-1 py-2.5 rounded-lg text-xs font-black border transition-all ${
+                            active
+                              ? opt === item.max
+                                ? 'bg-blue-900 text-white border-blue-950 shadow-sm'
+                                : 'bg-amber-600 text-white border-amber-700 shadow-sm'
+                              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                          }`}
+                        >
+                          {opt.toFixed(1)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+
+        {/* 振り返りメモ */}
+        <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+          <h3 className="font-black text-sm text-blue-950 border-b border-gray-100 pb-2">📝 振り返りメモ</h3>
+          <div>
+            <label className="block text-xs font-bold text-emerald-800 mb-1.5">✨ 一番良かった挙動</label>
+            <textarea
+              value={reviewBestMovement}
+              onChange={e => setReviewBestMovement(e.target.value)}
+              placeholder="例：2本目の四股立ちへの沈み込みで帯の高さがブレなかった"
+              rows={3}
+              className="w-full border-2 border-emerald-100 bg-emerald-50/30 p-3 rounded-xl text-xs leading-relaxed focus:bg-white focus:border-emerald-400 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-red-700 mb-1.5">🎯 次回修正する1点</label>
+            <textarea
+              value={reviewNextFocus}
+              onChange={e => setReviewNextFocus(e.target.value)}
+              placeholder="例：転掌の引き手後の抜重で肩が一瞬上がる癖を消す"
+              rows={3}
+              className="w-full border-2 border-red-100 bg-red-50/30 p-3 rounded-xl text-xs leading-relaxed focus:bg-white focus:border-red-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // === 💡 ナレッジ画面 ===
   const renderKnowledge = () => (
@@ -829,10 +1217,11 @@ export default function App() {
     return (
       <div className="p-4 space-y-4">
         <div className="flex bg-white p-1.5 rounded-xl mb-4 text-[10px] font-bold shadow-sm border border-gray-200 gap-1 relative z-10">
-          <button onClick={() => setHistoryView('calendar')} className={`flex-1 py-2.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${historyView==='calendar'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📅</span></button>
-          <button onClick={() => setHistoryView('list')} className={`flex-1 py-2.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${historyView==='list'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">🗓️</span></button>
-          <button onClick={() => setHistoryView('chart')} className={`flex-1 py-2.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${historyView==='chart'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📊</span></button>
-          <button onClick={() => setHistoryView('memo')} className={`flex-1 py-2.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${historyView==='memo'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📝</span></button>
+          <button onClick={() => setHistoryView('calendar')} className={`flex-1 py-2 rounded-lg transition-all flex flex-col items-center justify-center gap-0.5 ${historyView==='calendar'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📅</span><span>暦</span></button>
+          <button onClick={() => setHistoryView('list')} className={`flex-1 py-2 rounded-lg transition-all flex flex-col items-center justify-center gap-0.5 ${historyView==='list'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">🗓️</span><span>ログ</span></button>
+          <button onClick={() => setHistoryView('scoring_history')} className={`flex-1 py-2 rounded-lg transition-all flex flex-col items-center justify-center gap-0.5 ${historyView==='scoring_history'?'bg-purple-50 text-purple-900 shadow-sm border border-purple-200':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">🎬</span><span>採点</span></button>
+          <button onClick={() => setHistoryView('chart')} className={`flex-1 py-2 rounded-lg transition-all flex flex-col items-center justify-center gap-0.5 ${historyView==='chart'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📊</span><span>練習量</span></button>
+          <button onClick={() => setHistoryView('memo')} className={`flex-1 py-2 rounded-lg transition-all flex flex-col items-center justify-center gap-0.5 ${historyView==='memo'?'bg-blue-50 text-blue-900 shadow-sm border border-blue-100':'text-gray-500 hover:bg-gray-50'}`}><span className="text-base">📝</span><span>メモ</span></button>
         </div>
 
         <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200 min-h-[500px]">
@@ -842,8 +1231,9 @@ export default function App() {
               {renderCalendar(calYear, calMonth, setCalYear, setCalMonth, (date) => {
                 setTargetDate(date); setActiveBottomTab('record');
               })}
-              <div className="text-[10px] text-gray-500 text-center mt-4 flex justify-center items-center gap-1.5 bg-gray-50 py-2 rounded-lg border border-gray-100">
-                <span className="w-2 h-2 rounded-full bg-blue-600 inline-block shadow-sm"></span> は稽古記録日（タップで編集）
+              <div className="text-[10px] text-gray-500 text-center mt-4 flex justify-center items-center gap-3 bg-gray-50 py-2 rounded-lg border border-gray-100">
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-600 inline-block"></span> 稽古日</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-purple-600 inline-block"></span> 動画採点日</span>
               </div>
             </div>
           )}
@@ -879,6 +1269,251 @@ export default function App() {
               )}
             </div>
           )}
+
+          {historyView === 'scoring_history' && (() => {
+            const filteredReviews = reviewFilterKata === 'ALL'
+              ? safeAllVideoReviews
+              : safeAllVideoReviews.filter(r => r && r.kataName === reviewFilterKata);
+
+            // 時系列昇順（推移グラフ用・直近最大12件）
+            const chronological = [...filteredReviews].reverse().slice(-12);
+
+            // カテゴリー別平均達成率（%）と7項目別平均減点幅
+            const count = filteredReviews.length;
+            let sumA = 0, sumB = 0, sumC = 0;
+            const allItems = SCORE_CATEGORIES.flatMap(c => c.items);
+            const deductSums = {};
+            allItems.forEach(it => { deductSums[it.key] = 0; });
+
+            filteredReviews.forEach(r => {
+              const s = r.scores || {};
+              sumA += (Number(s.groinFold) || 0) + (Number(s.footTripod) || 0) + (Number(s.upperBodyDepth) || 0);
+              sumB += (Number(s.tameSilence) || 0) + (Number(s.kimeStillness) || 0) + (Number(s.zanshinUnweighting) || 0);
+              sumC += (Number(s.centerOfGravityAxis) || 0);
+              allItems.forEach(it => {
+                const val = s[it.key] !== undefined ? Number(s[it.key]) : it.max;
+                deductSums[it.key] += Math.max(0, it.max - val);
+              });
+            });
+
+            const rateA = count > 0 ? Math.round((sumA / (count * 4.0)) * 100) : 0;
+            const rateB = count > 0 ? Math.round((sumB / (count * 4.0)) * 100) : 0;
+            const rateC = count > 0 ? Math.round((sumC / (count * 2.0)) * 100) : 0;
+
+            const worstRanking = allItems
+              .map(it => ({
+                key: it.key,
+                label: it.label,
+                max: it.max,
+                avgDeduct: count > 0 ? deductSums[it.key] / count : 0
+              }))
+              .filter(it => it.avgDeduct > 0)
+              .sort((a, b) => b.avgDeduct - a.avgDeduct);
+
+            return (
+              <div className="space-y-5">
+                <h3 className="font-black text-purple-950 text-center">🎬 動画採点・弱点分析</h3>
+
+                {/* 形名フィルター */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {['ALL', ...safeKataList].map(k => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setReviewFilterKata(k)}
+                      className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                        reviewFilterKata === k
+                          ? 'bg-purple-900 text-white border-purple-950 shadow-sm'
+                          : 'bg-gray-50 text-gray-600 border-gray-200'
+                      }`}
+                    >
+                      {k === 'ALL' ? 'すべて' : k}
+                    </button>
+                  ))}
+                </div>
+
+                {count === 0 ? (
+                  <div className="text-center py-12 text-gray-400 text-xs bg-gray-50 rounded-xl border border-dashed">
+                    動画採点データがまだありません。<br />下部の「動画採点」タブから記録できます。
+                  </div>
+                ) : (
+                  <>
+                    {/* ① 合計点の推移（SVG折れ線グラフ） */}
+                    <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-sm">
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="text-xs font-bold text-purple-200">📈 合計点の推移（直近{chronological.length}回）</span>
+                        <span className="text-xs font-black text-amber-400">
+                          平均 {(filteredReviews.reduce((a, b) => a + (Number(b.totalScore) || 0), 0) / count).toFixed(1)}点
+                        </span>
+                      </div>
+                      {chronological.length >= 2 ? (
+                        <div className="w-full pt-2">
+                          <svg viewBox="0 0 300 110" className="w-full h-28 overflow-visible">
+                            {[10, 7.5, 5].map(yVal => {
+                              const yPos = 90 - (yVal / 10) * 80;
+                              return (
+                                <g key={yVal}>
+                                  <line x1="25" y1={yPos} x2="290" y2={yPos} stroke="#334155" strokeDasharray="3 3" strokeWidth="1" />
+                                  <text x="0" y={yPos + 3} fill="#94a3b8" fontSize="9" fontWeight="bold">{yVal}</text>
+                                </g>
+                              );
+                            })}
+                            <polyline
+                              fill="none"
+                              stroke="#fbbf24"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={chronological.map((r, i) => {
+                                const x = 30 + (i / (chronological.length - 1)) * 255;
+                                const y = 90 - ((Number(r.totalScore) || 0) / 10) * 80;
+                                return `${x},${y}`;
+                              }).join(' ')}
+                            />
+                            {chronological.map((r, i) => {
+                              const x = 30 + (i / (chronological.length - 1)) * 255;
+                              const y = 90 - ((Number(r.totalScore) || 0) / 10) * 80;
+                              return (
+                                <g key={r.id}>
+                                  <circle cx={x} cy={y} r="4" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.5" />
+                                  <text x={x} y={y - 7} textAnchor="middle" fill="#fef3c7" fontSize="9" fontWeight="bold">
+                                    {Number(r.totalScore).toFixed(1)}
+                                  </text>
+                                  <text x={x} y="105" textAnchor="middle" fill="#94a3b8" fontSize="8">
+                                    {(r.date || '').slice(5)}
+                                  </text>
+                                </g>
+                              );
+                            })}
+                          </svg>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 text-center py-4">※ 2回以上の採点で推移グラフが表示されます</p>
+                      )}
+                    </div>
+
+                    {/* ② カテゴリー別平均達成率 */}
+                    <div className="bg-purple-50/60 p-4 rounded-2xl border border-purple-100 space-y-3">
+                      <h4 className="text-xs font-black text-purple-950">🎯 カテゴリー別 平均達成率（%）</h4>
+                      {[
+                        { label: '【A】股関節のタメと空間（4.0点）', rate: rateA, color: 'bg-blue-700' },
+                        { label: '【B】間・緩急とパワー（4.0点）', rate: rateB, color: 'bg-purple-700' },
+                        { label: '【C】軌道と軸の安定（2.0点）', rate: rateC, color: 'bg-emerald-600' }
+                      ].map(cat => (
+                        <div key={cat.label} className="space-y-1">
+                          <div className="flex justify-between text-[11px] font-bold">
+                            <span className="text-gray-700">{cat.label}</span>
+                            <span className="text-purple-950 font-black">{cat.rate}%</span>
+                          </div>
+                          <div className="w-full bg-white rounded-full h-2.5 overflow-hidden border border-purple-100">
+                            <div style={{ width: `${cat.rate}%` }} className={`h-full ${cat.color} rounded-full transition-all duration-500`} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* ③ 減点ワーストランキング */}
+                    <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-200 space-y-2.5">
+                      <h4 className="text-xs font-black text-amber-950">⚠️ 減点ワーストランキング（平均マイナス幅）</h4>
+                      {worstRanking.length === 0 ? (
+                        <p className="text-xs text-emerald-700 font-bold">減点項目はありません（オール満点）！</p>
+                      ) : (
+                        worstRanking.slice(0, 5).map((item, idx) => (
+                          <div key={item.key} className="flex justify-between items-center bg-white px-3 py-2 rounded-xl border border-amber-100 text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black text-white ${idx === 0 ? 'bg-red-600' : idx === 1 ? 'bg-orange-500' : 'bg-amber-500'}`}>
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold text-gray-800">{item.label}</span>
+                            </div>
+                            <span className="font-black text-red-600">-{item.avgDeduct.toFixed(2)}点</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* ④ 採点カード一覧 */}
+                    <div className="space-y-3">
+                      <h4 className="text-xs font-black text-gray-800 pl-1">📋 採点履歴一覧（{count}件）</h4>
+                      {filteredReviews.map(rev => {
+                        const isExpanded = expandedReviewId === rev.id;
+                        return (
+                          <div key={rev.id} className="border border-gray-200 rounded-xl p-3.5 bg-white shadow-sm">
+                            <div
+                              onClick={() => setExpandedReviewId(isExpanded ? null : rev.id)}
+                              className="flex justify-between items-center cursor-pointer"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-sm text-blue-950">{rev.kataName}</span>
+                                  <span className="text-[10px] text-gray-500 font-bold">{rev.date}</span>
+                                </div>
+                                <div className="flex gap-1 mt-1">
+                                  {(rev.angles || []).map(a => (
+                                    <span key={a} className="text-[9px] bg-purple-50 text-purple-800 font-bold px-2 py-0.5 rounded border border-purple-100">{a}</span>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <span className="text-xl font-black text-purple-900">{Number(rev.totalScore).toFixed(1)}</span>
+                                <span className="text-[10px] text-gray-400 font-bold"> / 10</span>
+                                <span className="block text-[10px] text-blue-600 font-bold">{isExpanded ? '▲ 閉じる' : '▼ 内訳'}</span>
+                              </div>
+                            </div>
+
+                            {rev.nextFocusPoint && (
+                              <p className="mt-2 text-[11px] bg-red-50 text-red-900 px-2.5 py-1.5 rounded-lg border border-red-100 font-bold">
+                                🎯 次回修正: {rev.nextFocusPoint}
+                              </p>
+                            )}
+
+                            {isExpanded && (
+                              <div className="mt-3 pt-3 border-t border-gray-100 space-y-2.5 text-xs">
+                                <div className="grid grid-cols-1 gap-1 bg-gray-50 p-2.5 rounded-xl">
+                                  {allItems.map(it => {
+                                    const sVal = rev.scores && rev.scores[it.key] !== undefined ? Number(rev.scores[it.key]) : it.max;
+                                    return (
+                                      <div key={it.key} className="flex justify-between text-[11px]">
+                                        <span className="text-gray-700">{it.label}</span>
+                                        <span className={`font-black ${sVal < it.max ? 'text-amber-600' : 'text-blue-900'}`}>
+                                          {sVal.toFixed(1)} / {it.max.toFixed(1)}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {rev.bestMovement && (
+                                  <p className="text-[11px] bg-emerald-50 text-emerald-900 p-2.5 rounded-lg border border-emerald-100">
+                                    <span className="font-black">✨ 良かった挙動:</span> {rev.bestMovement}
+                                  </p>
+                                )}
+
+                                {rev.videoUrl && (
+                                  <a href={rev.videoUrl} target="_blank" rel="noopener noreferrer" className="block text-center text-[11px] font-bold text-blue-700 bg-blue-50 py-2 rounded-lg border border-blue-200">
+                                    🔗 添付動画を開く
+                                  </a>
+                                )}
+
+                                <div className="flex gap-2 pt-1">
+                                  <button type="button" onClick={() => handleEditVideoReview(rev)} className="flex-1 bg-purple-100 text-purple-900 font-bold py-2 rounded-lg text-[11px]">
+                                    ✏️ 編集する
+                                  </button>
+                                  <button type="button" onClick={() => handleDeleteVideoReview(rev.id)} className="px-3 bg-red-50 text-red-600 font-bold py-2 rounded-lg text-[11px]">
+                                    削除
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {historyView === 'chart' && (
             <div className="space-y-5">
@@ -1013,6 +1648,7 @@ export default function App() {
         <div className="flex-1 overflow-y-auto bg-gray-50/50 pb-8 relative">
           {activeBottomTab === 'home' && renderHome()}
           {activeBottomTab === 'record' && renderRecord()}
+          {activeBottomTab === 'scoring' && renderScoring()}
           {activeBottomTab === 'knowledge' && renderKnowledge()}
           {activeBottomTab === 'history' && renderHistory()}
 
@@ -1021,31 +1657,48 @@ export default function App() {
             <button 
               type="button" 
               disabled={isSaving} 
-              onClick={() => handleSaveToFirestore(false)} 
+              onClick={() => handleSaveToFirestore()} 
               className="fixed bottom-24 right-4 z-40 bg-blue-900 hover:bg-blue-800 text-white w-[64px] h-[64px] rounded-full shadow-[0_4px_15px_rgba(0,0,0,0.3)] active:scale-95 transition-all disabled:opacity-50 flex flex-col items-center justify-center border-2 border-white"
             >
               <span className="text-xl mb-0.5">💾</span>
               <span className="text-[9px] font-black tracking-widest">{isSaving ? "保存中" : "記録"}</span>
             </button>
           )}
+
+          {/* 動画採点画面の右下に浮かぶ丸い「採点保存」ボタン */}
+          {activeBottomTab === 'scoring' && (
+            <button 
+              type="button" 
+              disabled={isSavingReview} 
+              onClick={handleSaveVideoReview} 
+              className="fixed bottom-24 right-4 z-40 bg-purple-900 hover:bg-purple-800 text-white w-[64px] h-[64px] rounded-full shadow-[0_4px_15px_rgba(0,0,0,0.3)] active:scale-95 transition-all disabled:opacity-50 flex flex-col items-center justify-center border-2 border-white"
+            >
+              <span className="text-xl mb-0.5">🎬</span>
+              <span className="text-[9px] font-black tracking-widest">{isSavingReview ? "保存中" : "採点保存"}</span>
+            </button>
+          )}
         </div>
 
         <div className="shrink-0 bg-white border-t border-gray-200 flex z-50 pb-6 pt-1 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
           <button onClick={() => setActiveBottomTab('home')} className={`flex-1 py-2 flex flex-col items-center gap-1 transition-colors ${activeBottomTab === 'home' ? 'text-blue-900' : 'text-gray-400 hover:text-gray-600'}`}>
-            <span className={`text-2xl ${activeBottomTab === 'home' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>🏠</span>
-            <span className="text-[10px] font-black">ホーム</span>
+            <span className={`text-xl ${activeBottomTab === 'home' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>🏠</span>
+            <span className="text-[9px] font-black">ホーム</span>
           </button>
           <button onClick={() => { setTargetDate(getTodayString()); setActiveBottomTab('record'); }} className={`flex-1 py-2 flex flex-col items-center gap-1 transition-colors ${activeBottomTab === 'record' ? 'text-blue-900' : 'text-gray-400 hover:text-gray-600'}`}>
-            <span className={`text-2xl ${activeBottomTab === 'record' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>📝</span>
-            <span className="text-[10px] font-black">記録する</span>
+            <span className={`text-xl ${activeBottomTab === 'record' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>📝</span>
+            <span className="text-[9px] font-black">記録する</span>
+          </button>
+          <button onClick={() => setActiveBottomTab('scoring')} className={`flex-1 py-2 flex flex-col items-center gap-1 transition-colors ${activeBottomTab === 'scoring' ? 'text-purple-900' : 'text-gray-400 hover:text-gray-600'}`}>
+            <span className={`text-xl ${activeBottomTab === 'scoring' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>🎬</span>
+            <span className="text-[9px] font-black">動画採点</span>
           </button>
           <button onClick={() => setActiveBottomTab('knowledge')} className={`flex-1 py-2 flex flex-col items-center gap-1 transition-colors ${activeBottomTab === 'knowledge' ? 'text-blue-900' : 'text-gray-400 hover:text-gray-600'}`}>
-            <span className={`text-2xl ${activeBottomTab === 'knowledge' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>💡</span>
-            <span className="text-[10px] font-black">ナレッジ</span>
+            <span className={`text-xl ${activeBottomTab === 'knowledge' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>💡</span>
+            <span className="text-[9px] font-black">ナレッジ</span>
           </button>
           <button onClick={() => setActiveBottomTab('history')} className={`flex-1 py-2 flex flex-col items-center gap-1 transition-colors ${activeBottomTab === 'history' ? 'text-blue-900' : 'text-gray-400 hover:text-gray-600'}`}>
-            <span className={`text-2xl ${activeBottomTab === 'history' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>📊</span>
-            <span className="text-[10px] font-black">履歴</span>
+            <span className={`text-xl ${activeBottomTab === 'history' ? 'scale-110 drop-shadow-sm' : ''} transition-transform`}>📊</span>
+            <span className="text-[9px] font-black">履歴</span>
           </button>
         </div>
       </div>
